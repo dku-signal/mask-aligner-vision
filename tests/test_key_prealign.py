@@ -217,6 +217,48 @@ def test_step8_measures_once_at_rest_then_step9_consumes(rig, angle, segment, se
         seq.start(9)
 
 
+@pytest.mark.parametrize("separate", [False, True])
+def test_fixed_turn_skips_measurement_and_always_turns(rig, monkeypatch, separate):
+    seq, board = rig
+    board.magnet = True
+    board.ledger.snapshot("box_x", 0)
+    assert seq.prealign_mode() == "measure" and "각도 측정" in seq.plan()[7]["title"]
+    seq.set_prealign_mode("fixed")
+    assert seq.prealign_mode() == "fixed" and "각도 측정" not in seq.plan()[7]["title"]
+    def no_camera(*args, **kwargs):
+        raise AssertionError("고정 회전은 카메라를 쓰지 않는다")
+    seq.vision.stable = no_camera
+    seq.start(8 if separate else "8-9")
+    seq.thread.join(2)
+    if separate:
+        assert seq.prepared and seq.state["rotation_deg"] == 90 and board.ser.sent == ["#R 90000\n"]
+        seq.start(9)
+        seq.thread.join(2)
+    assert seq.state["error"] is None
+    assert board.ser.sent == ["#R 90000\n", "#W 5700\n", "#t 550 1\n", "#W 244300\n", "#F 32000\n"]
+
+
+def test_fixed_turn_rejects_bad_settings():
+    assert prealign_sequence.fixed_pair({}) is None
+    with pytest.raises(ValueError):
+        prealign_sequence.fixed_pair(dict(fixed_turn=dict(deg=90, direction=0)))
+
+
+def test_prealign_mode_defaults_to_measuring_and_rejects_unknown(rig):
+    seq, board = rig
+    assert "fixed_turn" not in seq.cfg["prealign"]
+    with pytest.raises(ValueError):
+        seq.set_prealign_mode("nope")
+    seq.set_prealign_mode("fixed")
+    seq.set_prealign_mode("measure")
+    assert "fixed_turn" not in prealign_sequence.load()["prealign"]
+
+
+def test_repo_config_turns_90_counterclockwise():
+    cfg = json.loads((Path(prealign_sequence.CONFIG)).read_text(encoding="utf-8"))["prealign"]
+    assert cfg["fixed_turn"] == dict(deg=90, direction=1) and cfg["wafer_increasing_direction"] == -1
+
+
 def test_cannot_use_angle_after_other_motor_movement(rig):
     seq, board = rig
     board.magnet = True
@@ -406,6 +448,10 @@ def test_step8_retries_until_both_keys_are_measured(tmp_path, monkeypatch):
     """8단계: 두 키가 잡히지 않으면 다시 재고(최대 measure_attempts회), 잡히면 그 각도로 진행."""
     from tools import motor_panel
     monkeypatch.setattr(prealign_sequence, "CALIBRATION", tmp_path / "cal.json")
+    # 실제 out/ 장부를 건드리지 않는다 (이 줄이 없으면 시험을 돌릴 때마다 장비 PC의 Y 레일 위치 기록이 9만 스텝씩 밀린다)
+    monkeypatch.setattr(motor_panel, "LEDGER_FILE", tmp_path / "ledger.json")
+    stage = motor_panel.FineStage("mock", tmp_path / "fine.json")
+    monkeypatch.setattr(motor_panel.FineStage, "for_port", lambda port: stage)
     calls = []
 
     def flaky(self, settings, preview=False):
@@ -424,3 +470,32 @@ def test_step8_retries_until_both_keys_are_measured(tmp_path, monkeypatch):
         assert seq.state["error"] is None and len(calls) == 3, seq.state["log"]
     finally:
         board.disconnect()
+
+
+def test_step8_keeps_the_measured_frames_for_the_screen(rig):
+    seq, board = rig
+    board.magnet = True
+    board.ledger.snapshot("box_x", 0)
+    seen = []
+    def measure(*args, preview=False, **kwargs):
+        seen.append(preview)
+        return dict(mask=dict(angle=90, jpeg="bWFzaw=="), wafer=dict(angle=80, jpeg="d2FmZXI="), turn_deg=10, error=None)
+    seq.vision.stable = measure
+    seq.start(8)
+    seq.thread.join(2)
+    assert seen == [True] and seq.state["error"] is None
+    assert seq.key_view["mask"] == dict(angle=90, jpeg="bWFzaw==") and seq.key_view["turn_deg"] == 10
+    assert "jpeg" not in str(seq.state)   # 프레임은 상태 폴링에 싣지 않는다
+
+
+def test_failed_measurement_is_kept_with_its_reason(rig):
+    seq, board = rig
+    board.magnet = True
+    board.ledger.snapshot("box_x", 0)
+    seq.cfg["prealign"]["measure_attempts"] = 1
+    def fail(*args, **kwargs):
+        raise ValueError("웨이퍼 미검출")
+    seq.vision.stable = fail
+    seq.start(8)
+    seq.thread.join(5)
+    assert "웨이퍼 미검출" in seq.state["error"] and seq.key_view["error"] == "웨이퍼 미검출"

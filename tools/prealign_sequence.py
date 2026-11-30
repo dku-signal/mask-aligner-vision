@@ -12,6 +12,8 @@ from pathlib import Path
 
 CONFIG = Path(__file__).resolve().parents[1] / "config" / "prealign_sequence.json"
 CALIBRATION = CONFIG.parents[1] / "out" / "prealign_camera_calibration.json"
+MODE_FILE = CONFIG.parents[1] / "out" / "prealign_mode.json"   # 화면에서 고른 프리얼라인 방식 (out/은 git 제외)
+MODES = ("measure", "fixed")   # measure = 두 키 각도를 재서 보정, fixed = config의 fixed_turn만큼 항상 회전
 STEP_RATE = 10_000          # 펌웨어 레일 펄스: 50us 토글 = 10,000 스텝/초
 TRANSFER_LETTERS = "QWERJHKLOPtM"   # 이 시퀀스가 움직이는 축 (정지할 때 정밀 얼라인 축은 건드리지 않는다)
 FETCH_STEPS = (0, 1, 2, 3, 4, 5, 7, 8)   # 연속 운전: 박스에서 가져와 8단계 각도 측정까지 (정밀 얼라인과 겹침)
@@ -23,6 +25,8 @@ def load(path=CONFIG):
     cfg = json.loads(Path(path).read_text(encoding="utf-8"))
     if CALIBRATION.is_file():
         cfg["prealign"].update(calibration(json.loads(CALIBRATION.read_text(encoding="utf-8"))))
+    if prealign_mode() != "fixed":
+        cfg["prealign"].pop("fixed_turn", None)
     for name, ax in cfg["axes"].items():
         AXIS_OF[ax["plus"]] = AXIS_OF[ax["minus"]] = name
     return cfg
@@ -41,6 +45,34 @@ def calibration(data):
             raise ValueError("웨이퍼 영상 각도가 증가하는 D8 방향을 선택하세요")
         values["wafer_increasing_direction"] = direction
     return values
+
+
+def prealign_mode():
+    try:
+        mode = json.loads(MODE_FILE.read_text(encoding="utf-8")).get("mode")
+    except Exception:
+        mode = None
+    return mode if mode in MODES else "measure"
+
+
+def save_prealign_mode(mode):
+    if mode not in MODES:
+        raise ValueError(f"알 수 없는 프리얼라인 방식 {mode!r}")
+    if mode == "fixed" and not fixed_pair(json.loads(CONFIG.read_text(encoding="utf-8"))["prealign"]):
+        raise ValueError("config/prealign_sequence.json에 fixed_turn 설정이 없습니다")
+    MODE_FILE.parent.mkdir(exist_ok=True)
+    MODE_FILE.write_text(json.dumps({"mode": mode}), encoding="utf-8")
+
+
+def fixed_pair(settings):
+    """fixed_turn 설정이 있으면 측정 없이 쓸 회전 지시(각도°, D8 방향)를 측정 결과와 같은 모양으로 돌려준다."""
+    fixed = settings.get("fixed_turn")
+    if not fixed:
+        return None
+    deg, direction = fixed.get("deg"), fixed.get("direction")
+    if type(deg) not in (int, float) or not 0 < deg <= 180 or type(direction) is not int or direction not in (-1, 1):
+        raise ValueError("fixed_turn은 deg(0~180°)와 direction(+1/-1)으로 설정하세요")
+    return dict(fixed=True, turn_deg=deg, direction=direction, mask=dict(angle="-"), wafer=dict(angle="-"), error=None)
 
 
 def save_calibration(data):
@@ -96,6 +128,7 @@ class Sequence:
         self.station = None
         self.measured_settings = None
         self.measured_pair = None
+        self.key_view = None    # 화면 표시용: 마지막 두 키 각도 확인 (검출 표시가 그려진 두 카메라 프레임)
         self.thread = None
         self.stop_evt = threading.Event()
         self.state = {"running": False, "current": None, "done": [], "error": None, "log": [], "rotation_deg": None, "theta_feedback": None}
@@ -120,7 +153,7 @@ class Sequence:
                     moves = [resolve(self.cfg, c, n, self.board.ledger)]
                 cmds.extend(moves)
                 labels.extend(f"{c} {n}" for c, n in moves)
-            out.append({"no": st["no"], "title": st["title"],
+            out.append({"no": st["no"], "title": self._title(st),
                         "cmds": labels,
                         "seconds": round(sum(expected_s(self.cfg, c, n) for c, n in cmds), 1),
                         "prealign": bool(st.get("prealign"))})
@@ -131,6 +164,19 @@ class Sequence:
             raise ValueError("정밀 기준을 사용하려면 보드를 연결하세요")
         offset = self.cfg["axes"]["align_x"]["receive_from_right_top"] if target == "receive" else 0
         return self.board.fine_stage.moves(offset)
+
+    def prealign_mode(self):
+        return prealign_mode()
+
+    def set_prealign_mode(self, mode):
+        if self.state["running"]:
+            raise RuntimeError("이송 시퀀스가 실행 중입니다")
+        save_prealign_mode(mode)
+        self.cfg = load()
+        self.invalidate()   # 다른 방식으로 정한 각도는 쓰지 않는다
+
+    def _title(self, st):
+        return st.get("title_fixed", st["title"]) if "fixed_turn" in self.cfg["prealign"] else st["title"]
 
     @property
     def at_station(self):
@@ -208,8 +254,10 @@ class Sequence:
         if station is not None and not self.board.magnet:
             raise ValueError("수취한 웨이퍼의 전자석 ON 상태를 확인하세요")
         if station is None and preview:
-            return self.vision.measure(self.cameras, settings, preview=True)
+            return self._keep_view(self.vision.measure(self.cameras, settings, preview=True))
         result = self.vision.stable(self.cameras, settings, self.stop_evt, preview=preview)
+        if preview:
+            self._keep_view(result)
         if station is not None and station == self.station and self.at_station and not result["error"]:
             self.state["rotation_deg"] = result["turn_deg"]
             self.measured_pair = result
@@ -217,13 +265,30 @@ class Sequence:
             self._log(f"8단계 완료 후 측정: 마스크 {result['mask']['angle']}° · 웨이퍼 {result['wafer']['angle']}° → 9단계 θ {result['turn_deg']}°")
         return result
 
+    def _keep_view(self, result, error=None):
+        self.key_view = dict(at=time.strftime("%H:%M:%S"), error=error or result.get("error"), turn_deg=result.get("turn_deg"),
+                             **{key: dict(angle=result[key].get("angle"), jpeg=result[key].get("jpeg"))
+                                for key in ("mask", "wafer") if key in result})
+        return result
+
+    def _keep_failed_view(self, error):
+        # 측정이 실패한 까닭을 화면에서 볼 수 있게 지금 두 카메라 프레임을 한 번 남긴다 (측정값으로는 쓰지 않는다)
+        view = {}
+        if self.cameras is not None:
+            try:
+                view = self.vision.measure(self.cameras, self.cfg["prealign"], preview=True)
+            except Exception:
+                pass
+        self._keep_view(view, error)
+
     def _align_theta(self, first=None, transfer_steps=None):
         from key_prealign import axis_difference
         from quarter_turn import quarter_turn_ms, VERIFY_TOLERANCE
         cfg = self.cfg["prealign"]
-        first = first or self.vision.stable(self.cameras, cfg, self.stop_evt)
+        first = first or fixed_pair(cfg) or self.vision.stable(self.cameras, cfg, self.stop_evt)
+        fixed = first.get("fixed")
         error = first["turn_deg"]
-        turn = error if abs(error) > cfg["parallel_tolerance_deg"] else 0.0
+        turn = error if fixed or abs(error) > cfg["parallel_tolerance_deg"] else 0.0
         feedback = dict(mask=first["mask"]["angle"], wafer=first["wafer"]["angle"],
                         error_deg=error, planned_deg=turn, pulses=0, verified=False, transfer=transfer_steps is not None)
         self.state["theta_feedback"] = feedback
@@ -231,12 +296,12 @@ class Sequence:
             raise InterruptedError("정지됨")
         remaining = transfer_steps
         if turn:
-            direction = (1 if turn > 0 else -1) * cfg["camera_sign"] * cfg["wafer_increasing_direction"]
+            direction = first["direction"] if fixed else (1 if turn > 0 else -1) * cfg["camera_sign"] * cfg["wafer_increasing_direction"]
             quarter_ms = quarter_turn_ms(cfg)
             target = abs(turn)
             ms = max(1, math.floor(quarter_ms * target / 90 + 0.5))
             feedback.update(ms=ms, direction=direction)
-            self._log(f"YOLO 보정각 {turn:+.2f}° · D8 {direction:+d} {ms}ms 1회")
+            self._log(f"{'고정 회전' if fixed else 'YOLO 보정각'} {turn:+.2f}° · D8 {direction:+d} {ms}ms 1회")
             if remaining is None:
                 self.board.line(f"t {ms} {direction}", ms / 1000 + 5, self.stop_evt)
             else:
@@ -253,7 +318,7 @@ class Sequence:
                 self._log(f"9단계 {'D8 구동 완료' if turn else 'θ 생략'} · W {remaining} 이송")
                 self._cmd("W", remaining)
             return
-        if turn:
+        if turn and not fixed:
             if self.stop_evt.wait(0.6):
                 raise InterruptedError("정지됨")
             final = self.vision.stable(self.cameras, cfg, self.stop_evt)
@@ -375,7 +440,7 @@ class Sequence:
                 if self.stop_evt.is_set():
                     raise InterruptedError("정지됨")
                 self.state["current"] = st["no"]
-                self._log(f"{st['no']}단계 시작: {st['title']}")
+                self._log(f"{st['no']}단계 시작: {self._title(st)}")
                 for i, (c, n) in enumerate(self._expand(st["cmds"])):
                     if st.get("prealign") and i == 0:
                         if not self.prepared or self.measured_settings != self.cfg["prealign"]:
@@ -396,15 +461,23 @@ class Sequence:
                     if self.stop_evt.is_set():
                         raise InterruptedError("정지됨")
                     self.station = (self.board.ser, self.board.revision)
+                    pair = fixed_pair(self.cfg["prealign"])
+                    if pair:
+                        # 측정 없이 9단계에서 정해진 각도만큼 돌린다
+                        self.measured_pair, self.measured_settings = pair, self.cfg["prealign"].copy()
+                        self.state["rotation_deg"] = pair["turn_deg"]
+                        self._log(f"8단계 Y 후퇴 완료 · 측정 생략, 9단계 고정 θ {pair['turn_deg']}° (D8 {pair['direction']:+d})")
+                        continue
                     self.state["current"] = "각도 측정"
                     self._log("8단계 Y 후퇴 완료 · 정지 상태에서 두 키 측정")
                     # 두 키가 모두 잡혀 각도가 나올 때까지 재시도 (한 번 = 최대 15초 안정 측정)
                     attempts = int(self.cfg["prealign"].get("measure_attempts", 5))
                     for attempt in range(1, attempts + 1):
                         try:
-                            result = self.measure_angle(self.cfg["prealign"])
+                            result = self.measure_angle(self.cfg["prealign"], preview=True)
                         except ValueError as exc:
                             result = {"error": str(exc)}
+                            self._keep_failed_view(str(exc))
                         if self.stop_evt.is_set():
                             self.invalidate()
                             raise InterruptedError("정지됨")

@@ -259,3 +259,28 @@ def test_first_wafer_can_start_from_step_2(board, tmp_path, monkeypatch):
     assert pipe.state["error"] is None, pipe.state["log"]
     qs = [c for c in board.ser.sent if c.startswith("#Q ")]
     assert len(qs) == 1          # 두 장 중 둘째 장만 Q로 박스에 간다
+
+
+def test_hmi_state_collects_existing_status_and_keeps_last_xy_error(board, tmp_path, monkeypatch):
+    from tools import station
+    monkeypatch.setattr(prealign_sequence, "CALIBRATION", tmp_path / "cal.json")
+    monkeypatch.setattr(station, "PIPELINE_FILE", tmp_path / "pipe.json")
+    seq = prealign_sequence.Sequence(board)
+    app = FakeFine()
+    app.get_status = lambda: dict(status=app.status, phase=app.phase, auto_running=app.auto_running, dx=0.3, dy=-0.4)
+    monkeypatch.setattr(station.panel, "BOARD", board)
+    monkeypatch.setattr(station.panel, "SEQ", seq)
+    monkeypatch.setattr(station, "FINE_APP", app)
+    monkeypatch.setattr(station, "PIPE", station.Pipeline(seq, app, board))
+    monkeypatch.setattr(station, "TRACE", station.AlignTrace())
+    state = station.hmi_state()
+    assert [p["no"] for p in state["seq"]["plan"]] == [0, 1, 2, 3, 4, 5, 7, 8, 9, 9.5, 10, 11, 12, 13, 14]
+    assert state["board"]["port"] == "mock" and state["camera_roles"] == dict(fine=0, wafer=1)
+    assert state["fine"]["dx"] == 0.3 and state["align_errors"] == {}
+    # 정렬 중(XY)에 본 마지막 오차가 그 웨이퍼의 결과로 남는다
+    app.auto_running, app.phase = True, "XY"
+    station.hmi_state()
+    app.auto_running, app.phase = False, "DONE"
+    station.PIPE.state["results"].insert(0, dict(wafer=1, ok=True, status="완료", at="12:00:00"))
+    assert station.hmi_state()["align_errors"] == {"1@12:00:00": (0.3, -0.4)}
+    assert station.HMI_PAGE.is_file() and station.HMI_RIG.is_file()

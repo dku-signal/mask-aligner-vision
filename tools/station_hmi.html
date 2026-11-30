@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0B0E13">
+<link rel="manifest" href="/hmi/manifest.json">
+<link rel="icon" href="/hmi/icon.svg">
+<title>Mask Aligner 운전 화면</title>
+<style>
+  :root { --bg:#0B0E13; --card:#11161D; --line:#232A34; --soft:#1C222B; --ink:#E6EDF3; --mute:#9AA4B2; --sub:#C9D1D9;
+          --blue:#38BDF8; --amber:#F0B429; --green:#3FB950; --red:#DA3633; --mono:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.4 Inter, "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif; }
+  button { font:inherit; cursor:pointer; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  h2 { margin:0; font-size:15px; font-weight:600; }
+  .app { min-height:100vh; display:flex; flex-direction:column; }
+  header { display:flex; flex-wrap:wrap; align-items:center; gap:12px 20px; padding:12px 20px; background:var(--card); border-bottom:1px solid var(--line); }
+  header.alarm { background:#2A1215; border-bottom-color:var(--red); }
+  .brand { display:flex; align-items:center; gap:10px; }
+  .brand img { width:30px; height:30px; }
+  .brand b { display:block; font-size:15px; } .brand span { font-size:11px; color:var(--mute); }
+  .pills { display:flex; flex-wrap:wrap; gap:8px; }
+  .pill { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:999px; font-size:12px; font-weight:500; background:#1A2029; color:var(--mute); }
+  .pill.ok { background:#0F2A1A; color:#7EE2A0; } .pill.bad { background:#3B1114; color:#FFB3AD; }
+  .pill i { width:7px; height:7px; border-radius:50%; background:currentColor; }
+  .lanes { flex:1 1 340px; min-width:0; display:flex; flex-direction:column; gap:8px; }
+  .lane { display:flex; align-items:center; gap:10px; font-size:12px; }
+  .lane b { flex:0 0 78px; } .lane span { flex:0 1 260px; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bar { flex:1 1 80px; height:6px; border-radius:3px; background:var(--line); overflow:hidden; }
+  .bar div { height:100%; border-radius:3px; width:0; transition:width .5s; }
+  .count { font-family:var(--mono); font-size:13px; color:var(--mute); white-space:nowrap; }
+  .alarmbtn { display:inline-flex; align-items:center; gap:6px; height:44px; padding:0 14px; border-radius:10px; font-size:12px; font-weight:700; border:1px solid #2D3542; background:transparent; color:var(--mute); }
+  .alarmbtn.on { border:none; background:var(--red); color:#fff; }
+  #banner { display:none; flex-wrap:wrap; align-items:center; gap:12px 20px; padding:14px 20px; background:#3B1114; border-bottom:1px solid var(--red); }
+  #banner.on { display:flex; }
+  #banner div { flex:1 1 320px; min-width:0; } #banner b { display:block; font-size:15px; color:#FFDCD7; } #banner span { font-size:13px; color:#FFB3AD; white-space:pre-line; }
+  #banner button { height:44px; padding:0 18px; border-radius:10px; border:1px solid #FF7B72; background:transparent; color:#FFDCD7; font-weight:600; }
+  .body { flex:1; display:flex; flex-wrap:wrap; }
+  nav { flex:1 1 88px; max-width:100%; display:flex; flex-wrap:wrap; align-content:flex-start; gap:4px; padding:12px 8px; background:#0E1218; border-right:1px solid var(--soft); }
+  nav a { flex:0 0 72px; text-align:center; padding:12px 4px; border-radius:10px; color:var(--mute); text-decoration:none; font-size:12px; }
+  nav a.on { background:#13283A; color:#7DD3FC; font-weight:600; }
+  main { flex:999 1 600px; min-width:0; padding:16px; display:flex; flex-direction:column; gap:16px; }
+  .row { display:flex; flex-wrap:wrap; gap:16px; align-items:flex-start; }
+  .row.stretch { align-items:stretch; }
+  .card { min-width:0; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; display:flex; flex-direction:column; gap:12px; }
+  .big { flex:3 1 620px; } .small { flex:2 1 400px; } .cell { flex:1 1 260px; }
+  .head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .hint { font-size:12px; color:var(--mute); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .seg { display:flex; border:1px solid #2D3542; border-radius:10px; overflow:hidden; }
+  .seg button { height:44px; padding:0 16px; border:none; background:#161C24; color:var(--sub); font-size:13px; font-weight:600; }
+  .seg button.on { background:var(--blue); color:#0B0E13; }
+  .tag { padding:3px 9px; border-radius:999px; font-size:11px; font-weight:600; white-space:nowrap; background:#1A2029; color:var(--mute); }
+  .tag.amber { background:var(--amber); color:#0B0E13; } .tag.red { background:var(--red); color:#fff; }
+  /* 장비 사진 */
+  .rig { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:12px; padding:12px; border-radius:10px; background:#fff; }
+  .side { flex:1 1 170px; min-width:0; display:flex; flex-direction:column; gap:10px; }
+  .box { padding:10px 12px; border-radius:10px; background:#F1F5F9; display:flex; flex-direction:column; gap:3px; transition:all .5s; }
+  .box b { font-size:12px; color:#0F172A; } .box span { font-size:13px; color:#1E293B; overflow-wrap:anywhere; } .box small { font-size:12px; color:#475569; overflow-wrap:anywhere; }
+  .box.blue { background:#38BDF833; box-shadow:0 0 0 2px var(--blue); } .box.amber { background:#F0B42933; box-shadow:0 0 0 2px var(--amber); }
+  .photo { flex:0 1 349px; min-width:0; position:relative; aspect-ratio:256 / 308; }
+  .photo img { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  .zone { position:absolute; border-radius:6px; border:1px dashed rgba(75,85,99,.55); transition:all .5s; }
+  .zone.blue { border:2px solid var(--blue); background:#38BDF824; box-shadow:0 0 0 4px #38BDF840, 0 0 24px #38BDF870; }
+  .zone.amber { border:2px solid var(--amber); background:#F0B42924; box-shadow:0 0 0 4px #F0B42940, 0 0 24px #F0B42970; }
+  .rail { position:absolute; left:28%; right:20%; top:91%; height:4px; border-radius:2px; background:rgba(15,23,42,.35); }
+  #hand { position:absolute; top:91%; left:30%; transform:translate(-50%,-50%); padding:3px 9px; border-radius:999px; background:var(--blue); color:#0B0E13; font-size:11px; font-weight:700; white-space:nowrap; box-shadow:0 0 0 3px rgba(56,189,248,.35); transition:left 1s linear; }
+  /* 카메라 */
+  .cam { width:100%; aspect-ratio:16 / 9; object-fit:contain; border-radius:8px; display:block; background:#000; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chip { min-height:40px; padding:0 12px; display:inline-flex; align-items:center; border-radius:8px; border:1px solid var(--soft); background:#0D1117; color:var(--mute); font-size:12px; font-weight:600; }
+  .chip.done { background:#121820; color:var(--sub); } .chip.on { border-color:var(--amber); background:#33280A; color:var(--amber); }
+  .steps { display:flex; flex-wrap:wrap; gap:4px; }
+  .step { min-width:44px; height:44px; padding:0 6px; display:inline-flex; align-items:center; justify-content:center; border-radius:8px; border:1px solid var(--soft); background:#0D1117; color:var(--mute); font:600 12px var(--mono); }
+  .step.done { background:#10243A; color:#7DD3FC; } .step.on { border:none; background:var(--blue); color:#0B0E13; } .step.err { border:none; background:var(--red); color:#fff; }
+  /* 과녁 */
+  .target { position:relative; flex:0 0 200px; height:200px; border-radius:12px; background:#0D1117; overflow:hidden; }
+  .target .outer { position:absolute; left:10px; top:10px; width:180px; height:180px; border-radius:50%; border:1px dashed #2D3542; }
+  .target .inner { position:absolute; left:55px; top:55px; width:90px; height:90px; border-radius:50%; border:2px solid var(--green); background:rgba(63,185,80,.10); }
+  .target .v { position:absolute; left:100px; top:8px; height:184px; border-left:1px solid var(--line); }
+  .target .hz { position:absolute; top:100px; left:8px; width:184px; border-top:1px solid var(--line); }
+  .target span { position:absolute; font:10px var(--mono); color:var(--mute); }
+  #dot { position:absolute; width:14px; height:14px; border-radius:50%; border:2px solid #0D1117; left:93px; top:93px; opacity:0; background:var(--amber); transition:all .3s; }
+  .kv { display:flex; justify-content:space-between; gap:8px; align-items:center; }
+  .kv span { font-size:12px; color:var(--mute); } .kv b { font:600 15px var(--mono); }
+  .dots { display:inline-flex; gap:5px; flex-wrap:wrap; } .dots i { width:12px; height:12px; border-radius:50%; border:1px solid #3A4555; } .dots i.on { background:var(--green); border-color:var(--green); }
+  .res { display:flex; align-items:center; gap:10px; min-height:34px; }
+  .res .n { flex:0 0 30px; font:13px var(--mono); color:var(--sub); } .res .v { flex:0 0 66px; text-align:right; font:13px var(--mono); }
+  .res .track { flex:1 1 60px; position:relative; height:8px; border-radius:4px; background:#1A2029; }
+  .res .track div { position:absolute; left:0; top:0; height:100%; border-radius:4px; }
+  .res .track i { position:absolute; left:50%; top:-4px; height:16px; border-left:1px solid var(--mute); }
+  .res .s { flex:0 0 62px; text-align:center; padding:3px 0; border-radius:999px; font-size:11px; font-weight:600; background:#1A2029; color:var(--mute); }
+  .res .s.ok { background:#0F2A1A; color:#7EE2A0; } .res .s.run { background:#33280A; color:var(--amber); } .res .s.bad { background:#3B1114; color:#FFB3AD; }
+  .axis { display:flex; justify-content:space-between; align-items:center; padding:5px 0; border-bottom:1px solid var(--soft); font-size:13px; color:var(--sub); }
+  .axis b { font:12px var(--mono); padding:3px 8px; border-radius:6px; background:#161C24; }
+  #log { margin:0; padding:0; list-style:none; font:12px/1.6 var(--mono); color:var(--mute); max-height:190px; overflow:auto; }
+  footer { display:flex; flex-wrap:wrap; align-items:center; gap:12px 20px; padding:12px 20px; background:var(--card); border-top:1px solid var(--line); }
+  footer label { display:block; font-size:11px; color:var(--mute); margin-bottom:4px; }
+  .stepper { display:flex; align-items:center; border:1px solid #2D3542; border-radius:10px; overflow:hidden; }
+  .stepper button { width:44px; height:44px; border:none; background:#161C24; color:var(--ink); font-size:18px; }
+  .stepper b { min-width:76px; text-align:center; font:14px var(--mono); }
+  #msg { flex:1 1 200px; min-width:0; font-size:12px; color:#FFB3AD; }
+  .act { height:48px; padding:0 20px; border-radius:10px; border:1px solid #2D3542; background:#161C24; color:var(--ink); font-weight:600; }
+  .act.go { border:none; background:var(--blue); color:#0B0E13; font-weight:700; } .act.stop { border:none; background:var(--red); color:#fff; font-weight:700; padding:0 26px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header id="header">
+    <div class="brand"><img src="/hmi/icon.svg" alt=""><div><b>Mask Aligner</b><span>Team Si-gnal · 연속 운전</span></div></div>
+    <div class="pills"><span class="pill" id="pBoard"><i></i>보드</span><span class="pill" id="pCam"><i></i>카메라</span></div>
+    <div class="lanes">
+      <div class="lane"><b style="color:#7DD3FC">이송부</b><span id="tLane">-</span><div class="bar"><div id="tBar" style="background:var(--blue)"></div></div></div>
+      <div class="lane"><b style="color:var(--amber)">정밀 얼라인</b><span id="fLane">-</span><div class="bar"><div id="fBar" style="background:var(--amber)"></div></div></div>
+    </div>
+    <span class="count" id="count">정렬 0</span>
+    <button class="alarmbtn" id="alarmBtn" type="button">알람 없음</button>
+  </header>
+  <div id="banner" role="alert"><div><b id="alarmTitle"></b><span id="alarmText"></span></div><button type="button" id="alarmAck">알람 확인</button></div>
+
+  <div class="body">
+    <nav aria-label="화면 메뉴">
+      <a class="on" href="/hmi">운전</a>
+      <a href="/">수동 · 보정</a>
+      <a id="fineLink" href="#" target="_blank" rel="noopener">정밀 화면</a>
+    </nav>
+    <main>
+      <div class="head">
+        <div class="head"><span class="hint">크게 볼 화면</span>
+          <div class="seg" role="group" aria-label="크게 볼 화면" id="viewSeg">
+            <button type="button" data-v="auto" class="on">자동</button><button type="button" data-v="rig">장비</button><button type="button" data-v="cam">카메라</button>
+          </div></div>
+      </div>
+
+      <div class="row">
+        <section class="card big" id="rigCard">
+          <div><h2>장비 현황</h2><div class="hint" id="rigHint">-</div></div>
+          <div class="rig">
+            <div class="side">
+              <div class="box" id="bStage"><b>정밀 스테이지</b><span>-</span><small>-</small></div>
+              <div class="box" id="bCam"><b>카메라</b><span>-</span><small>-</small></div>
+            </div>
+            <div class="photo">
+              <img src="/hmi/rig.png" alt="장비 정면 사진: 왼쪽 정밀 스테이지, 가운데 FOUP, 오른쪽 이송부">
+              <div class="zone" id="zStage" style="left:14.3%;top:45.5%;width:30.6%;height:21.1%"></div>
+              <div class="zone" id="zFoup" style="left:49.5%;top:47.6%;width:28%;height:15.7%"></div>
+              <div class="zone" id="zTransfer" style="left:66.4%;top:56.3%;width:18.9%;height:31.4%"></div>
+              <div class="rail"></div>
+              <div id="hand">핸드</div>
+            </div>
+            <div class="side">
+              <div class="box" id="bFoup"><b>FOUP</b><span>-</span><small>-</small></div>
+              <div class="box" id="bTr"><b>이송부</b><span>-</span><small>-</small></div>
+            </div>
+          </div>
+        </section>
+        <section class="card small" id="camCard">
+          <div class="head"><h2>정밀 얼라인 카메라</h2><span class="tag" id="fineTag">대기</span></div>
+          <img class="cam" id="fineCam" alt="정밀 얼라인 카메라 영상">
+          <div class="chips" id="phases"></div>
+          <div class="hint" id="fineStatus">-</div>
+        </section>
+      </div>
+
+      <section class="card" style="flex-direction:row; flex-wrap:wrap; align-items:center; padding:12px 16px">
+        <div><h2 style="font-size:14px">이송 시퀀스</h2></div>
+        <div class="steps" id="steps"></div>
+        <span id="stepTitle" style="flex:1 1 160px; min-width:0; font-size:13px; font-weight:600"></span>
+      </section>
+
+      <div class="row stretch">
+        <section class="card cell" style="flex-basis:300px">
+          <div class="head"><h2>정렬 오차</h2><span class="hint" id="finishHint"></span></div>
+          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:16px">
+            <div class="target" role="img" aria-label="정렬 오차 과녁" id="target">
+              <div class="outer"></div><div class="inner"></div><div class="v"></div><div class="hz"></div>
+              <span style="left:148px; top:92px; color:#7EE2A0" id="ringIn"></span><span style="left:166px; top:176px" id="ringOut"></span>
+              <div id="dot"></div>
+            </div>
+            <div style="flex:1 1 110px; min-width:0; display:flex; flex-direction:column; gap:8px">
+              <div class="kv"><span>dx</span><b id="dx">—</b></div>
+              <div class="kv"><span>dy</span><b id="dy">—</b></div>
+              <div class="kv"><span>거리</span><b id="mag">—</b></div>
+              <div class="kv" style="padding-top:6px; border-top:1px solid var(--soft)"><span>연속 확인</span><span class="dots" id="stable"></span></div>
+            </div>
+          </div>
+        </section>
+        <section class="card cell" style="flex-basis:300px">
+          <div class="head"><h2>웨이퍼별 결과</h2><span class="hint" id="resHint"></span></div>
+          <div id="results"></div>
+        </section>
+        <section class="card cell">
+          <div class="head"><h2>웨이퍼 카메라</h2><span class="hint" id="waferCamHint"></span></div>
+          <img class="cam" id="waferCam" alt="웨이퍼 카메라 영상" style="aspect-ratio:4 / 3; visibility:hidden">
+        </section>
+        <section class="card cell" style="gap:4px">
+          <h2 style="margin-bottom:6px">축 상태</h2>
+          <div id="axes"></div>
+        </section>
+        <section class="card cell" style="flex-basis:300px">
+          <h2>로그</h2>
+          <ul id="log"></ul>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <footer>
+    <div><label id="modeLabel">컨택 모드</label>
+      <div class="seg" role="group" aria-label="컨택 모드" id="modeSeg"><button type="button" data-m="hard" class="on">하드</button><button type="button" data-m="soft">소프트</button></div></div>
+    <div><label>최대 웨이퍼 수</label>
+      <div class="stepper"><button type="button" id="maxDown" aria-label="웨이퍼 수 줄이기">−</button><b id="maxText">-</b><button type="button" id="maxUp" aria-label="웨이퍼 수 늘리기">+</button></div></div>
+    <span id="msg" role="status"></span>
+    <button class="act go" type="button" id="btnStart">연속 운전 시작</button>
+    <button class="act" type="button" id="btnAlign">정밀 얼라인만</button>
+    <button class="act" type="button" id="btnStop">연속 운전 정지</button>
+    <button class="act stop" type="button" id="btnAll">■ 전체 정지</button>
+  </footer>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const PHASES = [['ZDOWN', 'Z 내림'], ['THETA', 'θ'], ['XY', 'X·Y'], ['DONE', '완료']];
+let view = 'auto', mode = 'hard', modeTouched = false, lastSide = 'stage', acked = '', latest = null;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+function fill(node, children) { node.replaceChildren(...children); }
+function setBox(id, color, line1, line2) {
+  const box = $(id);
+  box.className = 'box' + (color ? ' ' + color : '');
+  box.children[1].textContent = line1; box.children[2].textContent = line2;
+}
+const px = (v) => v == null ? '—' : (v < 0 ? '−' : '') + Math.abs(v).toFixed(2) + ' px';
+
+async function post(path, data) {
+  $('msg').textContent = '';
+  try {
+    const r = await (await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data || {})})).json();
+    if (r.ok === false || r.error) $('msg').textContent = r.error || '요청 실패';
+  } catch (e) { $('msg').textContent = '프로그램에 연결할 수 없습니다'; }
+  tick();
+}
+
+function render(s) {
+  const {pipe, seq, board, fine, finish} = s, plan = seq.plan || [];
+  const cur = seq.running ? seq.current : null, curNum = typeof cur === 'number' ? cur : cur === '각도 측정' ? 8 : null;
+  const step = plan.find((p) => p.no === curNum);
+  const fineOn = !!fine.auto_running;
+
+  // 알람: 프로그램이 알려주는 오류를 그대로 모은다
+  const roleCams = (s.cameras || []).filter((c) => c.index === s.camera_roles.fine || c.index === s.camera_roles.wafer);
+  const camBad = roleCams.filter((c) => c.error || c.age == null || c.age > 2);
+  const alarms = [];
+  if (pipe.error) alarms.push(pipe.error);
+  if (seq.error && !(pipe.error || '').includes(seq.error)) alarms.push('이송: ' + seq.error);
+  if (fine.phase === 'FAULT') alarms.push('정밀 얼라인: ' + fine.status);
+  if (!board.port) alarms.push('보드가 연결되지 않았습니다');
+  camBad.forEach((c) => alarms.push(`카메라 ${c.index}: ${c.error || '영상 없음'}`));
+  const key = alarms.join('\n');
+  $('header').className = alarms.length && key !== acked ? 'alarm' : '';
+  $('alarmBtn').className = 'alarmbtn' + (alarms.length ? ' on' : '');
+  $('alarmBtn').textContent = alarms.length ? `알람 ${alarms.length}건` : '알람 없음';
+  $('banner').className = alarms.length && key !== acked ? 'on' : '';
+  $('alarmTitle').textContent = pipe.error ? pipe.phase : '확인이 필요합니다';
+  $('alarmText').textContent = key;
+  $('alarmAck').onclick = () => { acked = key; render(latest); };
+  $('alarmBtn').onclick = () => { acked = ''; render(latest); };
+
+  // 상태 바
+  $('pBoard').className = 'pill ' + (board.port ? 'ok' : 'bad');
+  $('pBoard').lastChild.textContent = board.port ? '보드 ' + board.port : '보드 미연결';
+  $('pCam').className = 'pill ' + (roleCams.length && !camBad.length ? 'ok' : 'bad');
+  $('pCam').lastChild.textContent = `카메라 ${roleCams.length - camBad.length}/${roleCams.length || 2}`;
+  $('tLane').textContent = step ? `${step.no} ${step.title}` : cur != null ? String(cur) : pipe.phase;
+  const idx = step ? plan.indexOf(step) + 1 : pipe.holding ? plan.findIndex((p) => p.no === 8) + 1 : 0;
+  $('tBar').style.width = (plan.length ? idx / plan.length * 100 : 0) + '%';
+  $('tBar').style.background = seq.error ? 'var(--red)' : 'var(--blue)';
+  const phaseIdx = PHASES.findIndex((p) => p[0] === fine.phase);
+  $('fLane').textContent = fineOn ? `${(PHASES[phaseIdx] || [0, fine.phase])[1]} · ${fine.status}` : pipe.stage;
+  $('fBar').style.width = (fineOn && phaseIdx >= 0 ? (phaseIdx + 1) / PHASES.length * 100 : 0) + '%';
+  const max = pipe.cfg.max_wafers;
+  $('count').textContent = `정렬 ${pipe.aligned} / ${max || '∞'}`;
+
+  // 화면 크기: 정밀 얼라인 중에는 카메라, 아니면 장비를 크게
+  const big = view === 'auto' ? (fineOn ? 'cam' : 'rig') : view;
+  $('rigCard').className = 'card ' + (big === 'rig' ? 'big' : 'small');
+  $('camCard').className = 'card ' + (big === 'cam' ? 'big' : 'small');
+
+  // 장비 사진: 지금 일하는 구역과 핸드 위치
+  const done = seq.done || [];
+  let side = lastSide;
+  if (curNum != null && curNum >= 9) side = 'stage';
+  else if (curNum != null && curNum >= 1) side = 'foup';
+  else if (done.some((n) => n >= 9)) side = 'stage';
+  else if (done.some((n) => n >= 1 && n <= 8)) side = 'foup';
+  const travelling = (curNum === 1 || curNum === 9) && step;
+  $('hand').style.transitionDuration = (travelling ? Math.max(1, step.seconds) : 1) + 's';
+  $('hand').style.left = (side === 'stage' ? 30 : 72) + '%';
+  $('hand').textContent = pipe.holding || board.magnet ? '핸드 · 웨이퍼' : '핸드';
+  lastSide = side;
+  const zone = curNum == null ? (seq.running || pipe.holding ? 'transfer' : null) : curNum >= 9 ? 'stage' : curNum >= 1 && curNum <= 7 ? 'foup' : 'transfer';
+  $('zTransfer').className = 'zone' + (zone === 'transfer' ? ' blue' : '');
+  $('zFoup').className = 'zone' + (zone === 'foup' ? ' blue' : '');
+  const stageColor = fineOn ? 'amber' : zone === 'stage' ? 'blue' : '';
+  $('zStage').className = 'zone' + (stageColor ? ' ' + stageColor : '');
+  $('rigHint').textContent = step ? `${step.no} ${step.title} — ${step.cmds.join(', ')}` : pipe.phase;
+  setBox('bStage', stageColor, pipe.stage, fineOn ? fine.status : '대기');
+  const camState = (index) => { const c = roleCams.find((x) => x.index === index); return !c ? '없음' : camBad.includes(c) ? (c.error || '영상 없음') : '켜짐'; };
+  setBox('bCam', camBad.length ? '' : fineOn ? 'amber' : '', '정밀: ' + camState(s.camera_roles.fine), '웨이퍼: ' + camState(s.camera_roles.wafer));
+  setBox('bFoup', zone === 'foup' ? 'blue' : '', `가져온 웨이퍼 ${pipe.fetched}장`, zone === 'foup' ? '꺼내는 중' : '대기');
+  setBox('bTr', seq.running ? 'blue' : '', step ? `${step.no}단계` : seq.running ? String(cur) : pipe.holding ? '웨이퍼 들고 대기' : '대기',
+         `전자석 ${board.magnet ? 'ON' : 'OFF'}${board.moving ? ' · 구동 ' + board.moving : ''}`);
+
+  // 정밀 얼라인 카메라
+  $('fineTag').className = 'tag' + (fine.phase === 'FAULT' ? ' red' : fineOn ? ' amber' : '');
+  $('fineTag').textContent = fine.phase === 'FAULT' ? '실패' : fineOn ? '정렬 중' : '대기';
+  $('fineStatus').textContent = fine.status || '-';
+  fill($('phases'), PHASES.map(([code, name], k) =>
+    el('span', 'chip' + (fineOn && k === phaseIdx ? ' on' : (fineOn && k < phaseIdx) || (!fineOn && fine.phase === 'DONE') ? ' done' : ''), name)));
+  if (!$('fineCam').dataset.src) { $('fineCam').dataset.src = '1'; $('fineCam').src = s.fine_url + 'video.mjpg'; $('fineLink').href = s.fine_url; }
+
+  // 이송 시퀀스
+  fill($('steps'), plan.map((p) => {
+    const b = el('span', 'step' + (p.no === curNum ? (seq.error ? ' err' : ' on') : done.includes(p.no) ? ' done' : ''), String(p.no));
+    b.title = p.title;
+    return b;
+  }));
+  $('stepTitle').textContent = step ? `${step.no} · ${step.title}` : seq.error ? '멈춤' : '';
+
+  // 정렬 오차 과녁: 안쪽 원 = 완료 기준
+  const seen = fine.mask_detected && fine.wafer_detected && fine.dx != null && fine.dy != null;
+  const mag = seen ? Math.hypot(fine.dx, fine.dy) : null, scale = 45 / finish.px;
+  const clamp = (v) => Math.max(-92, Math.min(92, v * scale));
+  $('dot').style.opacity = seen ? 1 : 0;
+  if (seen) { $('dot').style.left = (93 + clamp(fine.dx)) + 'px'; $('dot').style.top = (93 + clamp(fine.dy)) + 'px'; }
+  $('dot').style.background = seen && mag <= finish.px ? 'var(--green)' : 'var(--amber)';
+  $('dx').textContent = seen ? px(fine.dx) : '—'; $('dy').textContent = seen ? px(fine.dy) : '—';
+  $('mag').textContent = px(mag); $('mag').style.color = seen && mag <= finish.px ? '#7EE2A0' : '';
+  $('finishHint').textContent = `원 안 = ${finish.px}px 이하`;
+  $('ringIn').textContent = finish.px; $('ringOut').textContent = finish.px * 2;
+  fill($('stable'), Array.from({length: finish.frames}, (_, k) => el('i', fineOn && fine.wafer_lost_count > k ? 'on' : '')));
+
+  // 웨이퍼별 결과 (최근 것이 위)
+  $('resHint').textContent = `세로선 = ${finish.px}px`;
+  const rows = [];
+  const row = (n, value, text, cls) => {
+    const r = el('div', 'res'), track = el('div', 'track'), bar = el('div');
+    bar.style.width = (value == null ? 0 : Math.min(value / (finish.px * 2), 1) * 100) + '%';
+    bar.style.background = cls === 'ok' ? 'var(--green)' : cls === 'run' ? 'var(--amber)' : 'var(--red)';
+    track.append(bar, el('i'));
+    r.append(el('span', 'n', '#' + n), track, el('span', 'v', px(value)), el('span', 's ' + cls, text));
+    return r;
+  };
+  if (pipe.stage === '정렬 중') rows.push(row(pipe.delivered, mag, '정렬 중', 'run'));
+  (pipe.results || []).slice(0, 6).forEach((r) => {
+    const e = (s.align_errors || {})[`${r.wafer}@${r.at}`];
+    rows.push(row(r.wafer, e ? Math.hypot(e[0], e[1]) : null, r.ok ? '완료' : '실패', r.ok ? 'ok' : 'bad'));
+  });
+  fill($('results'), rows.length ? rows : [el('div', 'hint', '아직 정렬한 웨이퍼가 없습니다')]);
+
+  // 축 상태
+  const pos = board.pos || {};
+  const axis = (name, value) => { const a = el('div', 'axis'); a.append(el('span', '', name), el('b', '', value == null ? '-' : String(value))); return a; };
+  fill($('axes'), [axis('X 레일', pos.x_rail), axis('Y 레일', pos.y_rail), axis('정밀 X', pos.align_x), axis('정밀 Y', pos.align_y),
+                   axis('전자석', board.magnet ? 'ON' : 'OFF'), axis('구동 중', board.moving || '-')]);
+  $('waferCamHint').textContent = '카메라 ' + s.camera_roles.wafer;
+
+  // 로그
+  const lines = pipe.log.length ? pipe.log : seq.log;
+  fill($('log'), lines.length ? lines.map((l) => el('li', '', l)) : [el('li', '', '기록 없음')]);
+
+  // 조작
+  if (!modeTouched) mode = pipe.mode;
+  document.querySelectorAll('#modeSeg button').forEach((b) => b.className = b.dataset.m === mode ? 'on' : '');
+  $('modeLabel').textContent = `컨택 모드 · Z 내림 ${mode === 'hard' ? pipe.hard_down_ms : pipe.cfg.soft_down_ms}ms`;
+  $('maxText').textContent = max ? max + '장' : '제한 없음';
+  $('btnStart').disabled = pipe.running || seq.running;
+  $('btnAlign').disabled = pipe.running || fineOn;
+  $('btnStop').disabled = !pipe.running;
+}
+
+async function tick() {
+  try {
+    latest = await (await fetch('/hmi/state')).json();
+    render(latest);
+  } catch (e) {
+    $('header').className = 'alarm';
+    $('alarmBtn').className = 'alarmbtn on'; $('alarmBtn').textContent = '연결 끊김';
+  }
+}
+
+document.querySelectorAll('#viewSeg button').forEach((b) => b.onclick = () => {
+  view = b.dataset.v;
+  document.querySelectorAll('#viewSeg button').forEach((x) => x.className = x === b ? 'on' : '');
+  if (latest) render(latest);
+});
+document.querySelectorAll('#modeSeg button').forEach((b) => b.onclick = () => { mode = b.dataset.m; modeTouched = true; if (latest) render(latest); });
+const setMax = (d) => { if (latest) post('/pipeline/config', {max_wafers: Math.max(0, Math.min(25, latest.pipe.cfg.max_wafers + d))}); };
+$('maxDown').onclick = () => setMax(-1);
+$('maxUp').onclick = () => setMax(1);
+$('btnStart').onclick = () => { modeTouched = false; post('/pipeline/start', {mode}); };
+$('btnAlign').onclick = () => { modeTouched = false; post('/pipeline/align', {mode}); };
+$('btnStop').onclick = () => post('/pipeline/stop');
+$('btnAll').onclick = () => post('/station/stop');
+
+// 웨이퍼 카메라: 이송 패널과 같은 정지 영상을 주기적으로 받는다
+$('waferCam').onerror = () => { $('waferCam').style.visibility = 'hidden'; };
+$('waferCam').onload = () => { $('waferCam').style.visibility = 'visible'; };
+setInterval(() => { if (latest) $('waferCam').src = `/cam/${latest.camera_roles.wafer}.jpg?t=${Date.now()}`; }, 700);
+setInterval(tick, 500);
+tick();
+</script>
+</body>
+</html>

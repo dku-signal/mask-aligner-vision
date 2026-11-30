@@ -217,6 +217,41 @@ def test_step8_measures_once_at_rest_then_step9_consumes(rig, angle, segment, se
         seq.start(9)
 
 
+@pytest.mark.parametrize("separate", [False, True])
+def test_fixed_turn_skips_measurement_and_always_turns(rig, monkeypatch, separate):
+    seq, board = rig
+    board.magnet = True
+    board.ledger.snapshot("box_x", 0)
+    load = prealign_sequence.load
+    def load_fixed(*args, **kwargs):
+        cfg = load(*args, **kwargs)
+        cfg["prealign"]["fixed_turn"] = dict(deg=90, direction=1)
+        return cfg
+    monkeypatch.setattr(prealign_sequence, "load", load_fixed)
+    def no_camera(*args, **kwargs):
+        raise AssertionError("고정 회전은 카메라를 쓰지 않는다")
+    seq.vision.stable = no_camera
+    seq.start(8 if separate else "8-9")
+    seq.thread.join(2)
+    if separate:
+        assert seq.prepared and seq.state["rotation_deg"] == 90 and board.ser.sent == ["#R 90000\n"]
+        seq.start(9)
+        seq.thread.join(2)
+    assert seq.state["error"] is None
+    assert board.ser.sent == ["#R 90000\n", "#W 5700\n", "#t 550 1\n", "#W 244300\n", "#F 32000\n"]
+
+
+def test_fixed_turn_rejects_bad_settings():
+    assert prealign_sequence.fixed_pair({}) is None
+    with pytest.raises(ValueError):
+        prealign_sequence.fixed_pair(dict(fixed_turn=dict(deg=90, direction=0)))
+
+
+def test_repo_config_turns_90_counterclockwise():
+    cfg = json.loads((Path(prealign_sequence.CONFIG)).read_text(encoding="utf-8"))["prealign"]
+    assert cfg["fixed_turn"] == dict(deg=90, direction=1) and cfg["wafer_increasing_direction"] == -1
+
+
 def test_cannot_use_angle_after_other_motor_movement(rig):
     seq, board = rig
     board.magnet = True

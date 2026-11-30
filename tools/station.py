@@ -453,7 +453,10 @@ def hmi_state():
     fine = {k: status.get(k) for k in FINE_KEYS}
     pipe = PIPE.status()
     pre = seq.cfg["prealign"]
-    return dict(pipe=dict(pipe, log=pipe["log"][:12]),
+    view = seq.key_view or {}
+    key_view = dict(at=view.get("at"), error=view.get("error"), turn_deg=view.get("turn_deg"),
+                    **{key: dict(angle=view[key]["angle"], image=bool(view[key]["jpeg"])) for key in ("mask", "wafer") if key in view})
+    return dict(key_view=key_view if view else None, pipe=dict(pipe, log=pipe["log"][:12]),
                 seq=dict(plan=seq.plan(), running=seq.state["running"], current=seq.state["current"],
                          done=seq.state["done"], error=seq.state["error"], log=list(seq.state["log"])[:12]),
                 board=dict(port=board["port"], magnet=board["magnet"], moving=board["moving"],
@@ -472,6 +475,12 @@ class StationHandler(panel.Handler):
             return self._bytes(HMI_PAGE.read_bytes(), "text/html; charset=utf-8")   # 매 요청마다 새로 읽음
         if path == "/hmi/state":
             return self._json(hmi_state())
+        if path in ("/hmi/keys/mask.jpg", "/hmi/keys/wafer.jpg"):
+            import base64
+            jpeg = ((panel.seq().key_view or {}).get(path[10:-4]) or {}).get("jpeg")
+            if not jpeg:
+                return self._json({"error": "no frame"}, 404)
+            return self._bytes(base64.b64decode(jpeg), "image/jpeg")
         if path == "/hmi/rig.png":
             return self._bytes(HMI_RIG.read_bytes(), "image/png")
         if path == "/hmi/manifest.json":

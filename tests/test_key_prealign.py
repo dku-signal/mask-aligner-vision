@@ -448,6 +448,10 @@ def test_step8_retries_until_both_keys_are_measured(tmp_path, monkeypatch):
     """8단계: 두 키가 잡히지 않으면 다시 재고(최대 measure_attempts회), 잡히면 그 각도로 진행."""
     from tools import motor_panel
     monkeypatch.setattr(prealign_sequence, "CALIBRATION", tmp_path / "cal.json")
+    # 실제 out/ 장부를 건드리지 않는다 (이 줄이 없으면 시험을 돌릴 때마다 장비 PC의 Y 레일 위치 기록이 9만 스텝씩 밀린다)
+    monkeypatch.setattr(motor_panel, "LEDGER_FILE", tmp_path / "ledger.json")
+    stage = motor_panel.FineStage("mock", tmp_path / "fine.json")
+    monkeypatch.setattr(motor_panel.FineStage, "for_port", lambda port: stage)
     calls = []
 
     def flaky(self, settings, preview=False):
@@ -466,3 +470,32 @@ def test_step8_retries_until_both_keys_are_measured(tmp_path, monkeypatch):
         assert seq.state["error"] is None and len(calls) == 3, seq.state["log"]
     finally:
         board.disconnect()
+
+
+def test_step8_keeps_the_measured_frames_for_the_screen(rig):
+    seq, board = rig
+    board.magnet = True
+    board.ledger.snapshot("box_x", 0)
+    seen = []
+    def measure(*args, preview=False, **kwargs):
+        seen.append(preview)
+        return dict(mask=dict(angle=90, jpeg="bWFzaw=="), wafer=dict(angle=80, jpeg="d2FmZXI="), turn_deg=10, error=None)
+    seq.vision.stable = measure
+    seq.start(8)
+    seq.thread.join(2)
+    assert seen == [True] and seq.state["error"] is None
+    assert seq.key_view["mask"] == dict(angle=90, jpeg="bWFzaw==") and seq.key_view["turn_deg"] == 10
+    assert "jpeg" not in str(seq.state)   # 프레임은 상태 폴링에 싣지 않는다
+
+
+def test_failed_measurement_is_kept_with_its_reason(rig):
+    seq, board = rig
+    board.magnet = True
+    board.ledger.snapshot("box_x", 0)
+    seq.cfg["prealign"]["measure_attempts"] = 1
+    def fail(*args, **kwargs):
+        raise ValueError("웨이퍼 미검출")
+    seq.vision.stable = fail
+    seq.start(8)
+    seq.thread.join(5)
+    assert "웨이퍼 미검출" in seq.state["error"] and seq.key_view["error"] == "웨이퍼 미검출"

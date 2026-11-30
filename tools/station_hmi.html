@@ -170,6 +170,14 @@
       </section>
 
       <div class="row stretch">
+        <section class="card cell" id="keyCard" style="flex-basis:440px; transition:box-shadow .5s">
+          <div class="head"><h2>프리얼라인 · 두 키 각도 확인</h2><span class="tag" id="keyTag">대기</span></div>
+          <div style="display:flex; gap:8px">
+            <figure style="flex:1 1 0; min-width:0; margin:0"><img class="cam" id="keyMask" alt="마스크 키 측정 프레임" style="aspect-ratio:4 / 3; visibility:hidden"><figcaption class="hint" id="keyMaskText">마스크 —</figcaption></figure>
+            <figure style="flex:1 1 0; min-width:0; margin:0"><img class="cam" id="keyWafer" alt="웨이퍼 키 측정 프레임" style="aspect-ratio:4 / 3; visibility:hidden"><figcaption class="hint" id="keyWaferText">웨이퍼 —</figcaption></figure>
+          </div>
+          <div id="keyResult" style="font-size:13px; font-weight:600; overflow-wrap:anywhere">8단계에서 두 키 각도를 재면 여기에 표시됩니다</div>
+        </section>
         <section class="card cell" style="flex-basis:300px">
           <div class="head"><h2>정렬 오차</h2><span class="hint" id="finishHint"></span></div>
           <div style="display:flex; flex-wrap:wrap; align-items:center; gap:16px">
@@ -334,6 +342,27 @@ function render(s) {
     return b;
   }));
   $('stepTitle').textContent = step ? `${step.no} · ${step.title}` : seq.error ? '멈춤' : '';
+
+  // 프리얼라인 두 키 각도 확인: 8단계 측정에 쓴 두 카메라 프레임 (검출 표시 포함)
+  const kv = s.key_view, measuring = seq.running && cur === '각도 측정';
+  const fixedMode = s.prealign_mode === 'fixed';
+  $('keyCard').style.boxShadow = measuring ? '0 0 0 2px var(--blue)' : '';
+  $('keyTag').className = 'tag' + (kv && kv.error && !measuring ? ' red' : '');
+  $('keyTag').textContent = fixedMode ? '사용 안 함' : measuring ? '측정 중' : kv ? (kv.error ? '실패 · ' : '측정 · ') + kv.at : '대기';
+  const angle = (v) => !v || v.angle == null ? '미검출' : v.angle + '°';
+  for (const [name, imgId, textId, label] of [['mask', 'keyMask', 'keyMaskText', '마스크'], ['wafer', 'keyWafer', 'keyWaferText', '웨이퍼']]) {
+    const v = kv && kv[name], img = $(imgId), stamp = v && v.image ? kv.at : '';
+    if (img.dataset.at !== stamp) {
+      img.dataset.at = stamp;
+      if (stamp) { img.onload = () => { img.style.visibility = 'visible'; }; img.src = `/hmi/keys/${name}.jpg?t=${encodeURIComponent(stamp)}`; }
+      else img.style.visibility = 'hidden';
+    }
+    $(textId).textContent = label + ' ' + (kv ? angle(v) : '—');
+  }
+  $('keyResult').textContent = fixedMode ? '소프트얼라인 버전 2에서는 각도를 재지 않습니다'
+    : !kv ? '8단계에서 두 키 각도를 재면 여기에 표시됩니다'
+    : kv.error ? kv.error : `보정각 ${kv.turn_deg}°`;
+  $('keyResult').style.color = kv && kv.error && !fixedMode ? '#FFB3AD' : '';
 
   // 정렬 오차 과녁: 안쪽 원 = 완료 기준
   const seen = fine.mask_detected && fine.wafer_detected && fine.dx != null && fine.dy != null;

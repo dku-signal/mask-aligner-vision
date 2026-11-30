@@ -128,6 +128,7 @@ class Sequence:
         self.station = None
         self.measured_settings = None
         self.measured_pair = None
+        self.key_view = None    # 화면 표시용: 마지막 두 키 각도 확인 (검출 표시가 그려진 두 카메라 프레임)
         self.thread = None
         self.stop_evt = threading.Event()
         self.state = {"running": False, "current": None, "done": [], "error": None, "log": [], "rotation_deg": None, "theta_feedback": None}
@@ -253,14 +254,32 @@ class Sequence:
         if station is not None and not self.board.magnet:
             raise ValueError("수취한 웨이퍼의 전자석 ON 상태를 확인하세요")
         if station is None and preview:
-            return self.vision.measure(self.cameras, settings, preview=True)
+            return self._keep_view(self.vision.measure(self.cameras, settings, preview=True))
         result = self.vision.stable(self.cameras, settings, self.stop_evt, preview=preview)
+        if preview:
+            self._keep_view(result)
         if station is not None and station == self.station and self.at_station and not result["error"]:
             self.state["rotation_deg"] = result["turn_deg"]
             self.measured_pair = result
             self.measured_settings = settings.copy()
             self._log(f"8단계 완료 후 측정: 마스크 {result['mask']['angle']}° · 웨이퍼 {result['wafer']['angle']}° → 9단계 θ {result['turn_deg']}°")
         return result
+
+    def _keep_view(self, result, error=None):
+        self.key_view = dict(at=time.strftime("%H:%M:%S"), error=error or result.get("error"), turn_deg=result.get("turn_deg"),
+                             **{key: dict(angle=result[key].get("angle"), jpeg=result[key].get("jpeg"))
+                                for key in ("mask", "wafer") if key in result})
+        return result
+
+    def _keep_failed_view(self, error):
+        # 측정이 실패한 까닭을 화면에서 볼 수 있게 지금 두 카메라 프레임을 한 번 남긴다 (측정값으로는 쓰지 않는다)
+        view = {}
+        if self.cameras is not None:
+            try:
+                view = self.vision.measure(self.cameras, self.cfg["prealign"], preview=True)
+            except Exception:
+                pass
+        self._keep_view(view, error)
 
     def _align_theta(self, first=None, transfer_steps=None):
         from key_prealign import axis_difference
@@ -455,9 +474,10 @@ class Sequence:
                     attempts = int(self.cfg["prealign"].get("measure_attempts", 5))
                     for attempt in range(1, attempts + 1):
                         try:
-                            result = self.measure_angle(self.cfg["prealign"])
+                            result = self.measure_angle(self.cfg["prealign"], preview=True)
                         except ValueError as exc:
                             result = {"error": str(exc)}
+                            self._keep_failed_view(str(exc))
                         if self.stop_evt.is_set():
                             self.invalidate()
                             raise InterruptedError("정지됨")

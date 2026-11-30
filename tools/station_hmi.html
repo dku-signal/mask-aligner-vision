@@ -216,7 +216,7 @@
 
   <footer>
     <div><label id="modeLabel">컨택 모드</label>
-      <div class="seg" role="group" aria-label="컨택 모드" id="modeSeg"><button type="button" data-m="hard" class="on">하드</button><button type="button" data-m="soft">소프트</button></div></div>
+      <div class="seg" role="group" aria-label="컨택 모드" id="modeSeg"><button type="button" data-m="hard" class="on">Contact</button><button type="button" data-m="soft">Proximity</button></div></div>
     <div><label>프리얼라인</label>
       <div class="seg" role="group" aria-label="프리얼라인 방식" id="preSeg"><button type="button" data-p="measure">소프트얼라인 버전 1</button><button type="button" data-p="fixed">소프트얼라인 버전 2</button></div></div>
     <div><label>최대 웨이퍼 수</label>
@@ -359,7 +359,7 @@ function render(s) {
     }
     $(textId).textContent = label + ' ' + (kv ? angle(v) : '—');
   }
-  $('keyResult').textContent = fixedMode ? '소프트얼라인 버전 2에서는 각도를 재지 않습니다'
+  $('keyResult').textContent = fixedMode ? ''
     : !kv ? '8단계에서 두 키 각도를 재면 여기에 표시됩니다'
     : kv.error ? kv.error : `보정각 ${kv.turn_deg}°`;
   $('keyResult').style.color = kv && kv.error && !fixedMode ? '#FFB3AD' : '';

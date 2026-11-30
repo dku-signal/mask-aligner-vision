@@ -200,7 +200,7 @@ class AlignFailed(RuntimeError):
 class Pipeline:
     # 정밀 얼라인의 마스크 판(정밀 Z) 내림: hard = 끝까지(정밀 앱 기본 ALIGN_Z_DOWN_MS),
     # soft = hard보다 덜 내림(cfg soft_down_ms). 올림은 내린 만큼.
-    MODES = {"hard": "하드 컨택", "soft": "소프트 컨택"}
+    MODES = {"hard": "Contact", "soft": "Proximity"}
 
     def __init__(self, seq, app, board, z_setter=None, hard_ms=(5000, 5000)):
         self.seq, self.app, self.board = seq, app, board

@@ -73,6 +73,9 @@ class KeyPrealign:
     def __init__(self):
         self.model = None
         self.lock = threading.Lock()
+        # 정밀 얼라인 검출기가 잡은 마스크 (두 무리 중심, 그 프레임 크기)를 돌려주는 함수.
+        # 마스크 키는 고정이라 8단계는 640x480으로 줄인 화면에서 다시 찾지 않고 이 값을 먼저 쓴다.
+        self.mask_source = None
 
     def _wafer_boxes(self, crop, confidence):
         # Rotated YOLO views recover inclined crosses. Map detections back before
@@ -284,6 +287,11 @@ class KeyPrealign:
             frames = cameras.fresh_frames(indices)
             result = {}
             for frame, camera, key, role, cls in zip(frames, source, ("mask", "wafer"), ("마스크", "웨이퍼"), (0, 1)):
+                if key == "mask":
+                    fine = self._mask_from_fine(frame, preview)
+                    if fine is not None:
+                        result[key] = fine
+                        continue
                 result[key] = self._detect(frame, camera, role, cls, settings["confidence"], preview)
             errors = [view["error"] for view in result.values() if view["error"]]
             result.update(turn_deg=None, error=" / ".join(errors) or None)
@@ -297,6 +305,34 @@ class KeyPrealign:
                     turn = flipped
                 result["turn_deg"] = turn
             return result
+
+    def _mask_from_fine(self, frame, preview=False):
+        """정밀 얼라인 화면에서 잡힌 마스크 두 무리의 축 각도를 이 측정 화면 크기로 옮겨 잰다."""
+        if self.mask_source is None:
+            return None
+        try:
+            got = self.mask_source()
+        except Exception:
+            return None
+        if not got:
+            return None
+        groups, shape = got
+        h, w = frame.shape[:2]
+        scale = np.array([w / shape[1], h / shape[0]])
+        line = np.array([np.asarray(g, float) * scale for g in groups])
+        delta = line[1] - line[0]
+        if np.linalg.norm(delta) < min(h, w) * 0.02:
+            return None
+        result = {"count": 8, "angle": round(math.degrees(math.atan2(delta[1], delta[0])) % 180, 2),
+                  "error": None, "method": "fine-keys"}
+        if preview:
+            out = frame.copy()
+            a, b = line.round().astype(int)
+            cv2.line(out, tuple(a), tuple(b), (40, 210, 40), 2, cv2.LINE_AA)
+            ok, jpg = cv2.imencode(".jpg", out)
+            if ok:
+                result["jpeg"] = base64.b64encode(jpg).decode("ascii")
+        return result
 
     def stable(self, cameras, settings, stop_evt, preview=False):
         # Keep samples close in time even if some frames miss one of the marks.

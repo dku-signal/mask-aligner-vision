@@ -613,6 +613,16 @@ def main():
     # 3) 카메라: 정밀 카메라는 정밀 앱이 열고 CAMS는 빌려 쓴다, 나머지는 CAMS가 연다
     panel.CAMS.indices, panel.CAMS.size = a.cameras, tuple(a.camera_size)
     share_camera(panel.CAMS, app, a.fine_camera)
+
+    def fine_mask():
+        # 정밀 얼라인 검출기(yolo-2pair)가 1920x1080에서 잡아 둔 마스크 키. 마스크는 고정이므로
+        # 8단계 각도 측정은 이것을 먼저 쓴다 (작게 줄인 화면에서는 사각점이 자주 안 잡힌다).
+        det = getattr(app, "key_detector", None)
+        mask, shape = getattr(det, "mask", None), getattr(det, "shape", None)
+        if mask is None or shape is None:
+            return None
+        return mask["groups"], shape
+    panel.seq().vision.mask_source = fine_mask
     panel.CAMS.open(a.cameras, tuple(a.camera_size))
     for c in panel.CAMS.state():
         print(f"  카메라 {c['index']}:", c["error"] or "열림")

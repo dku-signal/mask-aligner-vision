@@ -222,12 +222,9 @@ def test_fixed_turn_skips_measurement_and_always_turns(rig, monkeypatch, separat
     seq, board = rig
     board.magnet = True
     board.ledger.snapshot("box_x", 0)
-    load = prealign_sequence.load
-    def load_fixed(*args, **kwargs):
-        cfg = load(*args, **kwargs)
-        cfg["prealign"]["fixed_turn"] = dict(deg=90, direction=1)
-        return cfg
-    monkeypatch.setattr(prealign_sequence, "load", load_fixed)
+    assert seq.prealign_mode() == "measure" and "각도 측정" in seq.plan()[7]["title"]
+    seq.set_prealign_mode("fixed")
+    assert seq.prealign_mode() == "fixed" and "각도 측정" not in seq.plan()[7]["title"]
     def no_camera(*args, **kwargs):
         raise AssertionError("고정 회전은 카메라를 쓰지 않는다")
     seq.vision.stable = no_camera
@@ -245,6 +242,16 @@ def test_fixed_turn_rejects_bad_settings():
     assert prealign_sequence.fixed_pair({}) is None
     with pytest.raises(ValueError):
         prealign_sequence.fixed_pair(dict(fixed_turn=dict(deg=90, direction=0)))
+
+
+def test_prealign_mode_defaults_to_measuring_and_rejects_unknown(rig):
+    seq, board = rig
+    assert "fixed_turn" not in seq.cfg["prealign"]
+    with pytest.raises(ValueError):
+        seq.set_prealign_mode("nope")
+    seq.set_prealign_mode("fixed")
+    seq.set_prealign_mode("measure")
+    assert "fixed_turn" not in prealign_sequence.load()["prealign"]
 
 
 def test_repo_config_turns_90_counterclockwise():

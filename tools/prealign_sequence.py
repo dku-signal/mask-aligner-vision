@@ -12,6 +12,8 @@ from pathlib import Path
 
 CONFIG = Path(__file__).resolve().parents[1] / "config" / "prealign_sequence.json"
 CALIBRATION = CONFIG.parents[1] / "out" / "prealign_camera_calibration.json"
+MODE_FILE = CONFIG.parents[1] / "out" / "prealign_mode.json"   # 화면에서 고른 프리얼라인 방식 (out/은 git 제외)
+MODES = ("measure", "fixed")   # measure = 두 키 각도를 재서 보정, fixed = config의 fixed_turn만큼 항상 회전
 STEP_RATE = 10_000          # 펌웨어 레일 펄스: 50us 토글 = 10,000 스텝/초
 TRANSFER_LETTERS = "QWERJHKLOPtM"   # 이 시퀀스가 움직이는 축 (정지할 때 정밀 얼라인 축은 건드리지 않는다)
 FETCH_STEPS = (0, 1, 2, 3, 4, 5, 7, 8)   # 연속 운전: 박스에서 가져와 8단계 각도 측정까지 (정밀 얼라인과 겹침)
@@ -23,6 +25,8 @@ def load(path=CONFIG):
     cfg = json.loads(Path(path).read_text(encoding="utf-8"))
     if CALIBRATION.is_file():
         cfg["prealign"].update(calibration(json.loads(CALIBRATION.read_text(encoding="utf-8"))))
+    if prealign_mode() != "fixed":
+        cfg["prealign"].pop("fixed_turn", None)
     for name, ax in cfg["axes"].items():
         AXIS_OF[ax["plus"]] = AXIS_OF[ax["minus"]] = name
     return cfg
@@ -41,6 +45,23 @@ def calibration(data):
             raise ValueError("웨이퍼 영상 각도가 증가하는 D8 방향을 선택하세요")
         values["wafer_increasing_direction"] = direction
     return values
+
+
+def prealign_mode():
+    try:
+        mode = json.loads(MODE_FILE.read_text(encoding="utf-8")).get("mode")
+    except Exception:
+        mode = None
+    return mode if mode in MODES else "measure"
+
+
+def save_prealign_mode(mode):
+    if mode not in MODES:
+        raise ValueError(f"알 수 없는 프리얼라인 방식 {mode!r}")
+    if mode == "fixed" and not fixed_pair(json.loads(CONFIG.read_text(encoding="utf-8"))["prealign"]):
+        raise ValueError("config/prealign_sequence.json에 fixed_turn 설정이 없습니다")
+    MODE_FILE.parent.mkdir(exist_ok=True)
+    MODE_FILE.write_text(json.dumps({"mode": mode}), encoding="utf-8")
 
 
 def fixed_pair(settings):
@@ -131,7 +152,7 @@ class Sequence:
                     moves = [resolve(self.cfg, c, n, self.board.ledger)]
                 cmds.extend(moves)
                 labels.extend(f"{c} {n}" for c, n in moves)
-            out.append({"no": st["no"], "title": st["title"],
+            out.append({"no": st["no"], "title": self._title(st),
                         "cmds": labels,
                         "seconds": round(sum(expected_s(self.cfg, c, n) for c, n in cmds), 1),
                         "prealign": bool(st.get("prealign"))})
@@ -142,6 +163,19 @@ class Sequence:
             raise ValueError("정밀 기준을 사용하려면 보드를 연결하세요")
         offset = self.cfg["axes"]["align_x"]["receive_from_right_top"] if target == "receive" else 0
         return self.board.fine_stage.moves(offset)
+
+    def prealign_mode(self):
+        return prealign_mode()
+
+    def set_prealign_mode(self, mode):
+        if self.state["running"]:
+            raise RuntimeError("이송 시퀀스가 실행 중입니다")
+        save_prealign_mode(mode)
+        self.cfg = load()
+        self.invalidate()   # 다른 방식으로 정한 각도는 쓰지 않는다
+
+    def _title(self, st):
+        return st.get("title_fixed", st["title"]) if "fixed_turn" in self.cfg["prealign"] else st["title"]
 
     @property
     def at_station(self):
@@ -387,7 +421,7 @@ class Sequence:
                 if self.stop_evt.is_set():
                     raise InterruptedError("정지됨")
                 self.state["current"] = st["no"]
-                self._log(f"{st['no']}단계 시작: {st['title']}")
+                self._log(f"{st['no']}단계 시작: {self._title(st)}")
                 for i, (c, n) in enumerate(self._expand(st["cmds"])):
                     if st.get("prealign") and i == 0:
                         if not self.prepared or self.measured_settings != self.cfg["prealign"]:

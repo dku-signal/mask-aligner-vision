@@ -209,6 +209,8 @@
   <footer>
     <div><label id="modeLabel">컨택 모드</label>
       <div class="seg" role="group" aria-label="컨택 모드" id="modeSeg"><button type="button" data-m="hard" class="on">하드</button><button type="button" data-m="soft">소프트</button></div></div>
+    <div><label>프리얼라인</label>
+      <div class="seg" role="group" aria-label="프리얼라인 방식" id="preSeg"><button type="button" data-p="measure">소프트얼라인 버전 1</button><button type="button" data-p="fixed">소프트얼라인 버전 2</button></div></div>
     <div><label>최대 웨이퍼 수</label>
       <div class="stepper"><button type="button" id="maxDown" aria-label="웨이퍼 수 줄이기">−</button><b id="maxText">-</b><button type="button" id="maxUp" aria-label="웨이퍼 수 늘리기">+</button></div></div>
     <span id="msg" role="status"></span>
@@ -380,6 +382,7 @@ function render(s) {
   document.querySelectorAll('#modeSeg button').forEach((b) => b.className = b.dataset.m === mode ? 'on' : '');
   $('modeLabel').textContent = `컨택 모드 · Z 내림 ${mode === 'hard' ? pipe.hard_down_ms : pipe.cfg.soft_down_ms}ms`;
   $('maxText').textContent = max ? max + '장' : '제한 없음';
+  document.querySelectorAll('#preSeg button').forEach((b) => { b.className = b.dataset.p === s.prealign_mode ? 'on' : ''; b.disabled = pipe.running || seq.running; });
   $('btnStart').disabled = pipe.running || seq.running;
   $('btnAlign').disabled = pipe.running || fineOn;
   $('btnStop').disabled = !pipe.running;
@@ -401,6 +404,7 @@ document.querySelectorAll('#viewSeg button').forEach((b) => b.onclick = () => {
   if (latest) render(latest);
 });
 document.querySelectorAll('#modeSeg button').forEach((b) => b.onclick = () => { mode = b.dataset.m; modeTouched = true; if (latest) render(latest); });
+document.querySelectorAll('#preSeg button').forEach((b) => b.onclick = () => post('/pipeline/prealign-mode', {mode: b.dataset.p}));
 const setMax = (d) => { if (latest) post('/pipeline/config', {max_wafers: Math.max(0, Math.min(25, latest.pipe.cfg.max_wafers + d))}); };
 $('maxDown').onclick = () => setMax(-1);
 $('maxUp').onclick = () => setMax(1);

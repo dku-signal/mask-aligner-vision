@@ -460,7 +460,7 @@ def hmi_state():
                            pos=board["ledger"].get("pos", {})),
                 fine=fine, align_errors=TRACE.note(pipe, fine), finish=HMI_FINISH,
                 cameras=panel.CAMS.state(), camera_roles=dict(fine=pre["mask"]["camera"], wafer=pre["wafer"]["camera"]),
-                fine_url=f"http://127.0.0.1:{FINE_PORT}/")
+                prealign_mode=seq.prealign_mode(), fine_url=f"http://127.0.0.1:{FINE_PORT}/")
 
 
 class StationHandler(panel.Handler):
@@ -507,6 +507,10 @@ class StationHandler(panel.Handler):
                     PIPE.mark_cleared()
                 elif self.path == "/pipeline/config":
                     PIPE.save_cfg(data)
+                elif self.path == "/pipeline/prealign-mode":
+                    if PIPE.state["running"]:
+                        raise RuntimeError("연속 운전 중에는 바꿀 수 없습니다")
+                    panel.seq().set_prealign_mode(data.get("mode"))
                 elif self.path == "/station/stop":
                     emergency_stop()
                 else:

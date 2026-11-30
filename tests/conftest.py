@@ -7,13 +7,7 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def measured_prealign(monkeypatch):
-    """기본 시험은 YOLO 측정 방식을 본다. 고정 회전(fixed_turn)은 그 시험에서 따로 켠다."""
+def measured_prealign(monkeypatch, tmp_path):
+    """장비 PC의 out/prealign_mode.json을 읽지 않게 한다. 기본은 측정 방식, 고정 회전은 그 시험에서 켠다."""
     from tools import prealign_sequence
-    load = prealign_sequence.load
-
-    def load_measured(*args, **kwargs):
-        cfg = load(*args, **kwargs)
-        cfg["prealign"].pop("fixed_turn", None)
-        return cfg
-    monkeypatch.setattr(prealign_sequence, "load", load_measured)
+    monkeypatch.setattr(prealign_sequence, "MODE_FILE", tmp_path / "prealign_mode.json")

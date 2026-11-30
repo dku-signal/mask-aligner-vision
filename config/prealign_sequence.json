@@ -107,7 +107,7 @@
       "deg": 90,
       "direction": 1
     },
-    "_fixed_turn_note": "있으면 8단계 각도 측정을 건너뛰고 9단계에서 항상 이 각도만큼 돌린다 (quarter_turn_ms 기준). direction +1 = 카메라 1 영상에서 반시계 (wafer_increasing_direction -1 = D8 -1이 영상 시계 방향). 지우면 YOLO 측정 방식으로 돌아간다.",
+    "_fixed_turn_note": "프리얼라인 방식이 fixed일 때만 쓴다 (화면의 소프트얼라인 버전 2, out/prealign_mode.json). 8단계 각도 측정을 건너뛰고 9단계에서 항상 이 각도만큼 돌린다 (quarter_turn_ms 기준). direction +1 = 카메라 1 영상에서 반시계 (wafer_increasing_direction -1 = D8 -1이 영상 시계 방향). 기본 방식(measure, 버전 1)은 두 키 각도를 재서 보정한다.",
     "quarter_turn_ms": 550
   },
   "steps": [
@@ -192,6 +192,7 @@
     {
       "no": 8,
       "title": "Y 레일 후퇴 완료 후 정지 상태에서 마스크·웨이퍼 키 각도 측정",
+      "title_fixed": "R로 Y 레일 빼기 (프리얼라인 준비)",
       "cmds": [
         [
           "R",

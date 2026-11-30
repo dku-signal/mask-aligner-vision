@@ -414,12 +414,78 @@ PIPE = None
 FINE_APP = None
 FINE_PORT = 8765
 
+# 새 운전 화면 (/hmi). 기존 통합 화면(/)과 같은 상태를 읽기만 하므로 이송·정밀 동작은 그대로다.
+HMI_PAGE = Path(__file__).with_name("station_hmi.html")
+HMI_RIG = ROOT / "docs" / "images" / "rig-front.png"
+HMI_FINISH = dict(px=1.0, frames=3)
+HMI_MANIFEST = dict(name="Mask Aligner", short_name="Mask Aligner", start_url="/hmi", scope="/", display="standalone",
+                    background_color="#0B0E13", theme_color="#0B0E13",
+                    icons=[dict(src="/hmi/icon.svg", sizes="any", type="image/svg+xml")])
+HMI_ICON = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#38BDF8"/>'
+            '<circle cx="32" cy="32" r="19" fill="none" stroke="#0B0E13" stroke-width="5"/>'
+            '<path d="M32 21v22M21 32h22" stroke="#0B0E13" stroke-width="5" stroke-linecap="round"/></svg>')
+FINE_KEYS = ("status", "phase", "auto_running", "align_finished", "moving", "mask_detected", "wafer_detected",
+             "wafer_lost_count", "dx", "dy", "theta_error", "theta_done_error", "serial_error", "capture_fps")
+
+
+class AlignTrace:
+    """화면 표시용: 웨이퍼별 마지막 X·Y 오차. 정렬이 끝나면 마스크 판이 올라가 오차가 달라지므로 끝나기 전 값을 붙잡아 둔다."""
+
+    def __init__(self):
+        self.last, self.errors = None, {}
+
+    def note(self, pipe, fine):
+        if fine.get("auto_running") and fine.get("phase") == "XY" and fine.get("dx") is not None and fine.get("dy") is not None:
+            self.last = (fine["dx"], fine["dy"])
+        for result in pipe["results"]:
+            key = f"{result['wafer']}@{result['at']}"
+            if key not in self.errors:
+                self.errors[key] = self.last if result["ok"] else None
+        return self.errors
+
+
+TRACE = AlignTrace()
+
+
+def hmi_state():
+    seq, board = panel.seq(), panel.BOARD.status()
+    status = FINE_APP.get_status() if hasattr(FINE_APP, "get_status") else {}
+    fine = {k: status.get(k) for k in FINE_KEYS}
+    pipe = PIPE.status()
+    pre = seq.cfg["prealign"]
+    return dict(pipe=dict(pipe, log=pipe["log"][:12]),
+                seq=dict(plan=seq.plan(), running=seq.state["running"], current=seq.state["current"],
+                         done=seq.state["done"], error=seq.state["error"], log=list(seq.state["log"])[:12]),
+                board=dict(port=board["port"], magnet=board["magnet"], moving=board["moving"],
+                           pos=board["ledger"].get("pos", {})),
+                fine=fine, align_errors=TRACE.note(pipe, fine), finish=HMI_FINISH,
+                cameras=panel.CAMS.state(), camera_roles=dict(fine=pre["mask"]["camera"], wafer=pre["wafer"]["camera"]),
+                fine_url=f"http://127.0.0.1:{FINE_PORT}/")
+
 
 class StationHandler(panel.Handler):
     def do_GET(self):
         if self.path == "/pipeline":
             return self._json(dict(PIPE.status(), station=True, fine_url=f"http://127.0.0.1:{FINE_PORT}/"))
+        path = self.path.split("?")[0]
+        if path == "/hmi":
+            return self._bytes(HMI_PAGE.read_bytes(), "text/html; charset=utf-8")   # 매 요청마다 새로 읽음
+        if path == "/hmi/state":
+            return self._json(hmi_state())
+        if path == "/hmi/rig.png":
+            return self._bytes(HMI_RIG.read_bytes(), "image/png")
+        if path == "/hmi/manifest.json":
+            return self._bytes(json.dumps(HMI_MANIFEST).encode(), "application/manifest+json")
+        if path == "/hmi/icon.svg":
+            return self._bytes(HMI_ICON.encode(), "image/svg+xml")
         return super().do_GET()
+
+    def _bytes(self, body, content_type):
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_POST(self):
         if self.path.startswith("/pipeline") or self.path == "/station/stop":
@@ -499,6 +565,7 @@ def main():
                     help="정밀 카메라 해상도 WxH. calibration.json(스텝/px)과 YOLO 키 크기가 1920x1080 기준")
     ap.add_argument("--skip-theta", action="store_true")
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--hmi", action="store_true", help="시작할 때 새 운전 화면(/hmi)을 연다 (기본: 기존 통합 화면)")
     a = ap.parse_args()
 
     import mask_aligner_optimized_v4 as fine
@@ -542,6 +609,7 @@ def main():
     PIPE = Pipeline(seq, app, panel.BOARD, z_setter=set_align_z,
                     hard_ms=(fine.ALIGN_Z_DOWN_MS, fine.ALIGN_Z_UP_MS))
     FINE_PORT = a.fine_http
+    HMI_FINISH.update(px=a.finish_px, frames=a.finish_frames)
 
     fine_srv = ThreadingHTTPServer(("127.0.0.1", a.fine_http), fine.RequestHandler)
     fine_srv.app = app
@@ -549,8 +617,9 @@ def main():
     srv = ThreadingHTTPServer(("127.0.0.1", a.http), StationHandler)
     url = f"http://127.0.0.1:{a.http}/"
     print(f"통합 화면: {url}  (정밀 얼라인 원래 화면: http://127.0.0.1:{a.fine_http}/)")
+    print(f"운전 화면: {url}hmi")
     if not a.no_browser:
-        webbrowser.open(url)
+        webbrowser.open(url + "hmi" if a.hmi else url)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

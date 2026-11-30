@@ -43,6 +43,17 @@ def calibration(data):
     return values
 
 
+def fixed_pair(settings):
+    """fixed_turn 설정이 있으면 측정 없이 쓸 회전 지시(각도°, D8 방향)를 측정 결과와 같은 모양으로 돌려준다."""
+    fixed = settings.get("fixed_turn")
+    if not fixed:
+        return None
+    deg, direction = fixed.get("deg"), fixed.get("direction")
+    if type(deg) not in (int, float) or not 0 < deg <= 180 or type(direction) is not int or direction not in (-1, 1):
+        raise ValueError("fixed_turn은 deg(0~180°)와 direction(+1/-1)으로 설정하세요")
+    return dict(fixed=True, turn_deg=deg, direction=direction, mask=dict(angle="-"), wafer=dict(angle="-"), error=None)
+
+
 def save_calibration(data):
     values = calibration(data)
     CALIBRATION.parent.mkdir(exist_ok=True)
@@ -221,9 +232,10 @@ class Sequence:
         from key_prealign import axis_difference
         from quarter_turn import quarter_turn_ms, VERIFY_TOLERANCE
         cfg = self.cfg["prealign"]
-        first = first or self.vision.stable(self.cameras, cfg, self.stop_evt)
+        first = first or fixed_pair(cfg) or self.vision.stable(self.cameras, cfg, self.stop_evt)
+        fixed = first.get("fixed")
         error = first["turn_deg"]
-        turn = error if abs(error) > cfg["parallel_tolerance_deg"] else 0.0
+        turn = error if fixed or abs(error) > cfg["parallel_tolerance_deg"] else 0.0
         feedback = dict(mask=first["mask"]["angle"], wafer=first["wafer"]["angle"],
                         error_deg=error, planned_deg=turn, pulses=0, verified=False, transfer=transfer_steps is not None)
         self.state["theta_feedback"] = feedback
@@ -231,12 +243,12 @@ class Sequence:
             raise InterruptedError("정지됨")
         remaining = transfer_steps
         if turn:
-            direction = (1 if turn > 0 else -1) * cfg["camera_sign"] * cfg["wafer_increasing_direction"]
+            direction = first["direction"] if fixed else (1 if turn > 0 else -1) * cfg["camera_sign"] * cfg["wafer_increasing_direction"]
             quarter_ms = quarter_turn_ms(cfg)
             target = abs(turn)
             ms = max(1, math.floor(quarter_ms * target / 90 + 0.5))
             feedback.update(ms=ms, direction=direction)
-            self._log(f"YOLO 보정각 {turn:+.2f}° · D8 {direction:+d} {ms}ms 1회")
+            self._log(f"{'고정 회전' if fixed else 'YOLO 보정각'} {turn:+.2f}° · D8 {direction:+d} {ms}ms 1회")
             if remaining is None:
                 self.board.line(f"t {ms} {direction}", ms / 1000 + 5, self.stop_evt)
             else:
@@ -253,7 +265,7 @@ class Sequence:
                 self._log(f"9단계 {'D8 구동 완료' if turn else 'θ 생략'} · W {remaining} 이송")
                 self._cmd("W", remaining)
             return
-        if turn:
+        if turn and not fixed:
             if self.stop_evt.wait(0.6):
                 raise InterruptedError("정지됨")
             final = self.vision.stable(self.cameras, cfg, self.stop_evt)
@@ -396,6 +408,13 @@ class Sequence:
                     if self.stop_evt.is_set():
                         raise InterruptedError("정지됨")
                     self.station = (self.board.ser, self.board.revision)
+                    pair = fixed_pair(self.cfg["prealign"])
+                    if pair:
+                        # 측정 없이 9단계에서 정해진 각도만큼 돌린다
+                        self.measured_pair, self.measured_settings = pair, self.cfg["prealign"].copy()
+                        self.state["rotation_deg"] = pair["turn_deg"]
+                        self._log(f"8단계 Y 후퇴 완료 · 측정 생략, 9단계 고정 θ {pair['turn_deg']}° (D8 {pair['direction']:+d})")
+                        continue
                     self.state["current"] = "각도 측정"
                     self._log("8단계 Y 후퇴 완료 · 정지 상태에서 두 키 측정")
                     # 두 키가 모두 잡혀 각도가 나올 때까지 재시도 (한 번 = 최대 15초 안정 측정)

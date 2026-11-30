@@ -103,6 +103,11 @@
     "_cross_side_note": "회전 뒤 웨이퍼 십자가 카메라 1 화면에서 웨이퍼 중심보다 위(-1)에 오게 한다. 그래야 정밀 스테이지에서 마스크 쪽에 놓인다 (2026-11-24 실장비: 위쪽일 때 정밀 키 검출, 반대쪽일 때 미검출).",
     "wafer_increasing_direction": -1,
     "_note": "기준선·ROI는 현재 카메라 배치의 영상 비율. camera_sign × 웨이퍼 각도 + camera_offset_deg를 마스크 좌표와 비교. D8 방향 -1에서 카메라 1의 영상 각도가 증가 (실장비 확인).",
+    "fixed_turn": {
+      "deg": 90,
+      "direction": 1
+    },
+    "_fixed_turn_note": "있으면 8단계 각도 측정을 건너뛰고 9단계에서 항상 이 각도만큼 돌린다 (quarter_turn_ms 기준). direction +1 = 카메라 1 영상에서 반시계 (wafer_increasing_direction -1 = D8 -1이 영상 시계 방향). 지우면 YOLO 측정 방식으로 돌아간다.",
     "quarter_turn_ms": 550
   },
   "steps": [
